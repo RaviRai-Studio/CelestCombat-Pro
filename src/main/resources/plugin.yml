@@ -1,5 +1,5 @@
 name: CelestCombat-Pro
-version: '2.0.0'
+version: '${version}'
 main: com.shyamstudio.celestCombatPro.CelestCombatPro
 api-version: '1.21'
 authors: [ RaviRai, Nighter, WeThink ]

@@ -18,7 +18,7 @@ public class ConfigUpdater {
 
     public ConfigUpdater(CelestCombatPro plugin) {
         this.plugin = plugin;
-        this.currentVersion = plugin.getDescription().getVersion();
+        this.currentVersion = plugin.getPluginMeta().getVersion();
     }
 
     /**

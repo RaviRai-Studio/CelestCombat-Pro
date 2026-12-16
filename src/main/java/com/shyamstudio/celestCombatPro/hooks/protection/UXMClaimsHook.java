@@ -72,7 +72,7 @@ public class UXMClaimsHook implements Listener {
     private final Map<UUID, Long> lastTeleportMessageTime = new ConcurrentHashMap<>();
     
     // Claim cache for performance
-    private final Map<String, ClaimCacheEntry> claimCache = new ConcurrentHashMap<>();
+    private final Map<BlockKey, ClaimCacheEntry> claimCache = new ConcurrentHashMap<>();
     private long lastCacheClean = System.currentTimeMillis();
     private Scheduler.Task cleanupTask;
     
@@ -368,7 +368,8 @@ public class UXMClaimsHook implements Listener {
             return null;
         }
         
-        String cacheKey = locationToCacheKey(bukkitLocation);
+        BlockKey cacheKey = new BlockKey(bukkitLocation.getWorld().getUID(),
+                bukkitLocation.getBlockX(), bukkitLocation.getBlockY(), bukkitLocation.getBlockZ());
         
         // Check cache first if enabled
         if (cacheEnabled) {
@@ -390,6 +391,10 @@ public class UXMClaimsHook implements Listener {
             if (cacheEnabled) {
                 if (claimCache.size() >= maxCacheSize) {
                     cleanCacheIfNeeded();
+                    // Expiry alone may free nothing; never let the cache exceed its cap
+                    if (claimCache.size() >= maxCacheSize) {
+                        claimCache.clear();
+                    }
                 }
                 claimCache.put(cacheKey, new ClaimCacheEntry(claim));
             }
@@ -422,11 +427,7 @@ public class UXMClaimsHook implements Listener {
         }
     }
     
-    private String locationToCacheKey(org.bukkit.Location location) {
-        return location.getWorld().getName() + ":" + 
-               location.getBlockX() + ":" + 
-               location.getBlockY() + ":" + 
-               location.getBlockZ();
+    private record BlockKey(UUID world, int x, int y, int z) {
     }
     
     private void cleanCacheIfNeeded() {

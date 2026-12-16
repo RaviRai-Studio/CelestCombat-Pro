@@ -190,7 +190,7 @@ public class CombatAPIImpl implements CombatAPI {
         // Kicking is an entity-bound operation: dispatch on the player's scheduler
         Scheduler.runEntity(player, () -> {
             if (player.isOnline()) {
-                player.kickPlayer("Disconnected safely by admin");
+                player.kick(net.kyori.adventure.text.Component.text("Disconnected safely by admin"));
             }
         });
     }

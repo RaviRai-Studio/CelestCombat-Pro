@@ -202,7 +202,7 @@ public class CombatManager {
         for (UUID playerUUID : display) {
             Player player = Bukkit.getPlayer(playerUUID);
             if (player != null && player.isOnline()) {
-                Scheduler.runEntity(player,
+                Scheduler.executeEntity(player,
                         () -> updatePlayerCountdown(player, System.currentTimeMillis()));
             }
         }

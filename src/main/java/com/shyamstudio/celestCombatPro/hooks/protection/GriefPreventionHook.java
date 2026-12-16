@@ -48,10 +48,15 @@ public class GriefPreventionHook implements Listener {
 
     // Cache for performance optimization
     private volatile ClaimPermission requiredPermission;
-    private final Map<String, Boolean> claimCache = new ConcurrentHashMap<>();
-    private long lastCacheClean = System.currentTimeMillis();
+    // A barrier refresh probes a few thousand positions per block moved, so the cache uses an
+    // allocation-light record key and a hard size cap instead of string keys.
+    private final Map<ClaimKey, Boolean> claimCache = new ConcurrentHashMap<>();
+    private volatile long lastCacheClean = System.currentTimeMillis();
     private static final long CACHE_CLEAN_INTERVAL = 30000; // 30 seconds
-    private static final int MAX_CACHE_SIZE = 1000;
+    private static final int MAX_CACHE_SIZE = 20_000;
+
+    private record ClaimKey(UUID world, int x, int y, int z, UUID player) {
+    }
 
     public GriefPreventionHook(CelestCombatPro plugin, CombatManager combatManager) {
         this.plugin = plugin;
@@ -551,11 +556,9 @@ public class GriefPreventionHook implements Listener {
     }
 
     private void cleanupClaimCache(long currentTime) {
+        // Drop all entries periodically so claim/trust changes are picked up
         if (currentTime - lastCacheClean > CACHE_CLEAN_INTERVAL) {
-            // Clean cache if it's too large
-            if (claimCache.size() > MAX_CACHE_SIZE) {
-                claimCache.clear();
-            }
+            claimCache.clear();
             lastCacheClean = currentTime;
         }
     }
@@ -572,8 +575,7 @@ public class GriefPreventionHook implements Listener {
     private boolean isInProtectedClaim(World world, int x, int y, int z, Player player) {
         if (world == null) return false;
 
-        // Create cache key
-        String cacheKey = world.getName() + ":" + x + ":" + y + ":" + z + ":" + player.getUniqueId();
+        ClaimKey cacheKey = new ClaimKey(world.getUID(), x, y, z, player.getUniqueId());
 
         // Check cache first
         Boolean cached = claimCache.get(cacheKey);
@@ -590,7 +592,9 @@ public class GriefPreventionHook implements Listener {
                 isProtected = permissionResult != null; // null means allowed, any string means denied
             }
 
-            // Cache the result
+            if (claimCache.size() >= MAX_CACHE_SIZE) {
+                claimCache.clear();
+            }
             claimCache.put(cacheKey, isProtected);
             return isProtected;
 

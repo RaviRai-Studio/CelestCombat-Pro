@@ -49,9 +49,9 @@ Crediting original: https://github.com/NighterDevelopment/CelestCombat
 ## 📋 Requirements & Installation
 
 ### Requirements
-* **Minecraft Version:** 1.21 - 1.21.4
+* **Minecraft Version:** 1.21 - 1.21.11, 26.4
 * **Server Software:** Paper, Purpur, Folia
-* **Java Version:** Java 21+
+* **Java Version:** Java 21+ (Java 25 for Minecraft 26.x)
 
 ### Installation
 1. Download the latest release from [Modrinth](https://modrinth.com/plugin/celestcombat-pro).

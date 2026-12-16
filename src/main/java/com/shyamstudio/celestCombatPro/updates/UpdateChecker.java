@@ -19,6 +19,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
+import java.net.URI;
 import java.net.URL;
 import java.time.LocalDate;
 import java.util.Map;
@@ -138,7 +139,7 @@ public class UpdateChecker implements Listener {
     }
 
     private boolean performUpdateCheck() throws Exception {
-        URL url = new URL("https://api.modrinth.com/v2/project/" + projectId + "/version");
+        URL url = URI.create("https://api.modrinth.com/v2/project/" + projectId + "/version").toURL();
         HttpURLConnection connection = (HttpURLConnection) url.openConnection();
         connection.setRequestMethod("GET");
         connection.setRequestProperty("User-Agent", "CelestCombat-UpdateChecker/1.0");

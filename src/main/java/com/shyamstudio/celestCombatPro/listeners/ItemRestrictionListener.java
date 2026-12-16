@@ -15,9 +15,12 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 public class ItemRestrictionListener implements Listener {
 
@@ -25,7 +28,9 @@ public class ItemRestrictionListener implements Listener {
     private final CombatManager combatManager;
 
     private volatile boolean itemRestrictions;
-    private volatile List<String> disabledItems = Collections.emptyList();
+    // Resolved once per reload: item checks run on every consume, click and movement packet
+    private volatile Set<Material> disabledMaterials = Collections.emptySet();
+    private volatile boolean elytraDisabled;
 
     public ItemRestrictionListener(CelestCombatPro plugin,  CombatManager combatManager) {
         this.plugin = plugin;
@@ -36,7 +41,33 @@ public class ItemRestrictionListener implements Listener {
 
     public void reloadConfig() {
         this.itemRestrictions = plugin.getConfig().getBoolean("combat.item_restrictions.enabled", true);
-        this.disabledItems = plugin.getConfig().getStringList("combat.item_restrictions.disabled_items");
+        List<String> configured = plugin.getConfig().getStringList("combat.item_restrictions.disabled_items");
+        this.disabledMaterials = resolveDisabledMaterials(configured);
+        // Matches the previous exact list check for "ELYTRA"
+        this.elytraDisabled = configured.contains("ELYTRA");
+    }
+
+    /**
+     * Keeps the previous matching rules: a material is disabled when its name equals a
+     * configured entry (ignoring case) or contains it (case-sensitive).
+     */
+    @SuppressWarnings("deprecation") // Material#isLegacy: legacy constants are never item types
+    private static Set<Material> resolveDisabledMaterials(List<String> configured) {
+        if (configured == null || configured.isEmpty()) {
+            return Collections.emptySet();
+        }
+        EnumSet<Material> result = EnumSet.noneOf(Material.class);
+        for (Material material : Material.values()) {
+            if (material.isLegacy()) continue;
+            String name = material.name();
+            for (String entry : configured) {
+                if (entry != null && (name.equalsIgnoreCase(entry) || name.contains(entry))) {
+                    result.add(material);
+                    break;
+                }
+            }
+        }
+        return Collections.unmodifiableSet(result);
     }
 
     public static String formatItemName(Material material) {
@@ -51,8 +82,8 @@ public class ItemRestrictionListener implements Listener {
         for (String word : words) {
             // Capitalize first letter, rest lowercase
             formattedName
-                    .append(word.substring(0, 1).toUpperCase())
-                    .append(word.substring(1).toLowerCase())
+                    .append(word.substring(0, 1).toUpperCase(Locale.ROOT))
+                    .append(word.substring(1).toLowerCase(Locale.ROOT))
                     .append(" ");
         }
 
@@ -89,17 +120,23 @@ public class ItemRestrictionListener implements Listener {
             return;
         }
 
+        // Cheapest checks first: this runs for every movement packet of every player
+        if (!elytraDisabled) {
+            return;
+        }
+
         Player player = event.getPlayer();
+        if (!player.isGliding()) {
+            return;
+        }
 
         if (combatManager.isInCombat(player)) {
-            if (disabledItems.contains("ELYTRA") && player.isGliding()) {
-                player.setGliding(false);
+            player.setGliding(false);
 
-                Map<String, String> placeholders = new HashMap<>();
-                placeholders.put("player", player.getName());
-                placeholders.put("item", "Elytra");
-                plugin.getMessageService().sendMessage(player, "item_use_blocked_in_combat", placeholders);
-            }
+            Map<String, String> placeholders = new HashMap<>();
+            placeholders.put("player", player.getName());
+            placeholders.put("item", "Elytra");
+            plugin.getMessageService().sendMessage(player, "item_use_blocked_in_combat", placeholders);
         }
     }
 
@@ -118,8 +155,7 @@ public class ItemRestrictionListener implements Listener {
             return;
         }
 
-        // Check if ELYTRA is disabled
-        if (!disabledItems.contains("ELYTRA")) {
+        if (!elytraDisabled) {
             return;
         }
 
@@ -169,7 +205,7 @@ public class ItemRestrictionListener implements Listener {
         }
 
         // Check if ELYTRA is disabled and player is trying to start gliding
-        if (disabledItems.contains("ELYTRA") && event.isFlying() && 
+        if (elytraDisabled && event.isFlying() && 
             player.getInventory().getChestplate() != null && 
             player.getInventory().getChestplate().getType() == Material.ELYTRA) {
             
@@ -191,7 +227,7 @@ public class ItemRestrictionListener implements Listener {
             return;
         }
         
-        if (!disabledItems.contains("ELYTRA")) {
+        if (!elytraDisabled) {
             return;
         }
 
@@ -224,10 +260,6 @@ public class ItemRestrictionListener implements Listener {
     }
 
     private boolean isItemDisabled(Material itemType) {
-        return disabledItems.stream()
-                .anyMatch(disabledItem ->
-                        itemType.name().equalsIgnoreCase(disabledItem) ||
-                                itemType.name().contains(disabledItem)
-                );
+        return disabledMaterials.contains(itemType);
     }
 }

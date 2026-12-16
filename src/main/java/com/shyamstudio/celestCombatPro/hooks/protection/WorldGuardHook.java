@@ -10,6 +10,8 @@ import com.sk89q.worldguard.protection.flags.Flags;
 import com.sk89q.worldguard.protection.managers.RegionManager;
 import com.sk89q.worldguard.protection.regions.ProtectedRegion;
 import com.sk89q.worldguard.protection.regions.RegionQuery;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -147,10 +149,14 @@ public class WorldGuardHook implements Listener {
         BorderCache cache = getCacheForWorld(loc.getWorld());
         if (cache == null) return false;
         int bx = loc.getBlockX(), by = loc.getBlockY(), bz = loc.getBlockZ();
-        for (int dx = -radius; dx <= radius; dx++)
-            for (int dy = -radius; dy <= radius; dy++)
-                for (int dz = -radius; dz <= radius; dz++)
-                    if (cache.isSafeZone(bx + dx, by + dy, bz + dz)) return true;
+        // Safe-zone bounds are per column, so test each column once against the Y window
+        int minY = by - radius, maxY = by + radius;
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dz = -radius; dz <= radius; dz++) {
+                int[] bounds = cache.boundsAt(bx + dx, bz + dz);
+                if (bounds != null && bounds[0] <= maxY && bounds[1] >= minY) return true;
+            }
+        }
         return false;
     }
 
@@ -161,18 +167,23 @@ public class WorldGuardHook implements Listener {
         // Player location reads are region-bound on Folia: the async scan only selects
         // candidates, every location/state read happens on the owning player's thread.
         scheduledTasks.add(Scheduler.runAsyncTimer(() -> {
-            if (!CelestCombatPro.hasWorldGuard) return;
+            if (!CelestCombatPro.hasWorldGuard || worldSettings.isEmpty()) return;
 
-            for (Player player : plugin.getServer().getOnlinePlayers()) {
-                if (!combatManager.isInCombat(player)) {
-                    UUID uuid = player.getUniqueId();
-                    lastKnownPos.remove(uuid);
-                    if (playerBarriers.containsKey(uuid)) {
-                        barrierUpdateNeeded.add(uuid);
-                    }
-                    continue;
+            // Only tagged players can be pushed out of safe zones; everyone else just needs
+            // stale tracking state dropped.
+            Map<UUID, Long> inCombat = combatManager.getPlayersInCombat();
+            lastKnownPos.keySet().removeIf(uuid -> !inCombat.containsKey(uuid));
+            for (UUID uuid : playerBarriers.keySet()) {
+                if (!inCombat.containsKey(uuid)) {
+                    barrierUpdateNeeded.add(uuid);
                 }
-                Scheduler.runEntity(player, () -> processSafeZone(player));
+            }
+
+            for (UUID uuid : inCombat.keySet()) {
+                Player player = plugin.getServer().getPlayer(uuid);
+                if (player != null) {
+                    Scheduler.runEntity(player, () -> processSafeZone(player));
+                }
             }
         }, 1L, 2L));
 
@@ -714,13 +725,14 @@ public class WorldGuardHook implements Listener {
         final World world;
         private final AtomicReference<Snapshot> snapshot = new AtomicReference<>(Snapshot.EMPTY);
         private volatile long lastRebuild = 0;
+        // Fingerprint of the region set behind the current snapshot; unchanged regions skip
+        // the per-column WorldGuard queries entirely.
+        private volatile long builtFingerprint = Long.MIN_VALUE;
 
         BorderCache(World world) { this.world = world; }
 
         boolean isSafeZone(int x, int y, int z) {
-            Snapshot snap = snapshot.get();
-            if (!snap.isSafeZone(BlockPos.of(world, x, 0, z))) return false;
-            int[] bounds = snap.boundsAt(x, z);
+            int[] bounds = snapshot.get().boundsAt(x, z);
             return bounds != null && y >= bounds[0] && y <= bounds[1];
         }
 
@@ -730,7 +742,7 @@ public class WorldGuardHook implements Listener {
 
         boolean isBorder(int x, int y, int z) {
             Snapshot snap = snapshot.get();
-            if (!snap.isBorder(BlockPos.of(world, x, 0, z))) return false;
+            if (!snap.isBorder(x, z)) return false;
             int[] bounds = snap.boundsAt(x, z);
             return bounds != null && y >= bounds[0] && y <= bounds[1];
         }
@@ -747,17 +759,22 @@ public class WorldGuardHook implements Listener {
                         .getPlatform().getRegionContainer().get(BukkitAdapter.adapt(world));
                 if (rm == null) return;
 
+                int worldMinY = world.getMinHeight();
+                int worldMaxY = world.getMaxHeight();
+
+                long fingerprint = fingerprint(rm.getRegions().values(), worldMinY, worldMaxY, useChunkCache);
+                if (fingerprint == builtFingerprint) {
+                    lastRebuild = System.currentTimeMillis();
+                    return;
+                }
+
                 RegionQuery query = WorldGuard.getInstance()
                         .getPlatform().getRegionContainer().createQuery();
 
-                Set<BlockPos>    newSafeZone = new HashSet<>(10_000);
-                Map<Long, int[]> newBounds   = new HashMap<>();
+                Long2ObjectOpenHashMap<int[]> newBounds = new Long2ObjectOpenHashMap<>(10_000);
 
                 Map<Long, Boolean> columnCache = new HashMap<>(16_384);
                 Map<Long, Boolean> chunkCache  = useChunkCache ? new HashMap<>(1_024) : null;
-
-                int worldMinY = world.getMinHeight();
-                int worldMaxY = world.getMaxHeight();
 
                 Location probe = new Location(world, 0, 0, 0);
 
@@ -808,8 +825,6 @@ public class WorldGuardHook implements Listener {
 
                             if (!isSafe) continue;
 
-                            newSafeZone.add(BlockPos.of(world, x, 0, z));
-
                             int[] existing = newBounds.get(xzKey);
                             if (existing == null) {
                                 newBounds.put(xzKey, new int[]{rMinY, rMaxY});
@@ -821,26 +836,25 @@ public class WorldGuardHook implements Listener {
                     }
                 }
 
-                Set<BlockPos> newBorder = new HashSet<>();
-                int[][] dirs = {{1,0},{-1,0},{0,1},{0,-1}};
-                for (BlockPos pos : newSafeZone) {
-                    for (int[] d : dirs) {
-                        if (!newSafeZone.contains(BlockPos.of(world, pos.x()+d[0], 0, pos.z()+d[1]))) {
-                            newBorder.add(pos);
-                            break;
-                        }
+                LongOpenHashSet newBorder = new LongOpenHashSet();
+                for (long key : newBounds.keySet()) {
+                    int x = (int) (key >> 32), z = (int) key;
+                    if (!newBounds.containsKey(Snapshot.xzKey(x + 1, z))
+                            || !newBounds.containsKey(Snapshot.xzKey(x - 1, z))
+                            || !newBounds.containsKey(Snapshot.xzKey(x, z + 1))
+                            || !newBounds.containsKey(Snapshot.xzKey(x, z - 1))) {
+                        newBorder.add(key);
                     }
                 }
 
-                snapshot.set(new Snapshot(
-                        Collections.unmodifiableSet(newSafeZone),
-                        Collections.unmodifiableSet(newBorder),
-                        Collections.unmodifiableMap(newBounds)));
+                // Published maps are never mutated again, so lock-free concurrent reads are safe
+                snapshot.set(new Snapshot(newBounds, newBorder));
+                builtFingerprint = fingerprint;
                 lastRebuild = System.currentTimeMillis();
 
                 long ms = (System.nanoTime() - startNs) / 1_000_000;
                 plugin.debug("[BorderCache] Rebuilt '" + world.getName() + "' in " + ms + "ms — "
-                        + newSafeZone.size() + " safe cols, " + newBorder.size() + " border cols, "
+                        + newBounds.size() + " safe cols, " + newBorder.size() + " border cols, "
                         + columnCache.size() + " unique WG queries.");
 
                 if (ms > 100 && plugin.getConfig().getBoolean("debug", false)) {
@@ -858,19 +872,37 @@ public class WorldGuardHook implements Listener {
             return System.currentTimeMillis() - lastRebuild > borderCacheRebuildInterval;
         }
 
-        private record Snapshot(
-                Set<BlockPos>    safeZone,
-                Set<BlockPos>    border,
-                Map<Long, int[]> columnBounds
-        ) {
-            static final Snapshot EMPTY = new Snapshot(Set.of(), Set.of(), Map.of());
+        private static long fingerprint(Collection<ProtectedRegion> regions, int minY, int maxY, boolean chunkMode) {
+            long hash = 1469598103934665603L;
+            hash = hash * 31 + minY;
+            hash = hash * 31 + maxY;
+            hash = hash * 31 + (chunkMode ? 1 : 0);
+            hash = hash * 31 + regions.size();
+            for (ProtectedRegion region : regions) {
+                long h = region.getId().hashCode();
+                h = h * 31 + region.getPriority();
+                h = h * 31 + region.getMinimumPoint().hashCode();
+                h = h * 31 + region.getMaximumPoint().hashCode();
+                // Polygon shape can change without changing the bounding box
+                h = h * 31 + region.getPoints().hashCode();
+                h = h * 31 + region.getType().hashCode();
+                h = h * 31 + region.getFlags().hashCode();
+                ProtectedRegion parent = region.getParent();
+                h = h * 31 + (parent != null ? parent.getId().hashCode() : 0);
+                // Order-independent combination: region iteration order is not stable
+                hash += h * 0x9E3779B97F4A7C15L;
+            }
+            return hash;
+        }
+
+        private record Snapshot(Long2ObjectOpenHashMap<int[]> columnBounds, LongOpenHashSet border) {
+            static final Snapshot EMPTY = new Snapshot(new Long2ObjectOpenHashMap<>(), new LongOpenHashSet());
 
             static long xzKey(int x, int z) {
                 return ((long) x << 32) | (z & 0xFFFFFFFFL);
             }
 
-            boolean isSafeZone(BlockPos p) { return safeZone.contains(p); }
-            boolean isBorder(BlockPos p)   { return border.contains(p);   }
+            boolean isBorder(int x, int z) { return border.contains(xzKey(x, z)); }
             int[]   boundsAt(int x, int z) { return columnBounds.get(xzKey(x, z)); }
         }
     }

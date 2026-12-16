@@ -5,11 +5,34 @@ plugins {
 }
 
 group = 'com.shyamstudio'
-version = '2.0.0'
+version = '2.1.0'
+
+// Minecraft/Paper targets. The jar is compiled once against the oldest supported API (1.21.x)
+// as Java 21 bytecode, so the same jar runs on Java 21 (1.21.x) and Java 25 (26.x) servers.
+def paperLegacyApi = '1.21.11-R0.1-SNAPSHOT'
+def paperModernVersion = '26.4'
+def paperModernApi = "${paperModernVersion}.build.+"
 
 java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+// Compiles the same sources against the newest Paper API (JDK 25, built for Java 25) to catch
+// removed or changed API before release. Its output is never packaged.
+sourceSets {
+    paper26 {
+        java.srcDirs = sourceSets.main.java.srcDirs
+        resources.srcDirs = []
+    }
+}
+
+configurations {
+    paper26CompileOnly.extendsFrom(compileOnly)
+    paper26AnnotationProcessor.extendsFrom(annotationProcessor)
+    paper26CompileClasspath {
+        attributes.attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 25)
     }
 }
 
@@ -56,7 +79,8 @@ configurations.all {
 
 dependencies {
 
-    compileOnly 'io.papermc.paper:paper-api:1.21.11-R0.1-SNAPSHOT'
+    compileOnly "io.papermc.paper:paper-api:${paperLegacyApi}"
+    paper26CompileOnly "io.papermc.paper:paper-api:${paperModernApi}"
 
     compileOnly 'com.sk89q.worldedit:worldedit-bukkit:7.4.0-SNAPSHOT'
     compileOnly 'com.sk89q.worldguard:worldguard-bukkit:7.0.13-SNAPSHOT'
@@ -76,6 +100,23 @@ tasks.withType(JavaCompile).configureEach {
     options.release.set(21)
 }
 
+tasks.named('compilePaper26Java', JavaCompile) {
+    javaCompiler = javaToolchains.compilerFor {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+    options.compilerArgs.addAll(['-Xlint:deprecation', '-Xlint:removal'])
+}
+
+tasks.register('verifyPaper26') {
+    group = 'verification'
+    description = "Compiles the plugin against Paper ${paperModernVersion} to check API compatibility."
+    dependsOn tasks.named('paper26Classes')
+}
+
+tasks.named('check') {
+    dependsOn tasks.named('verifyPaper26')
+}
+
 processResources {
     inputs.property 'version', version
     filteringCharset 'UTF-8'
@@ -88,4 +129,14 @@ processResources {
 
 tasks.runServer {
     minecraftVersion '1.21.11'
+}
+
+// ./gradlew runServer26 starts a Paper 26.4 test server (needs Java 25).
+tasks.register('runServer26', xyz.jpenilla.runpaper.task.RunServer) {
+    minecraftVersion paperModernVersion
+    pluginJars.from(tasks.named('jar').flatMap { it.archiveFile })
+    runDirectory = layout.projectDirectory.dir('run-26')
+    javaLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
 }

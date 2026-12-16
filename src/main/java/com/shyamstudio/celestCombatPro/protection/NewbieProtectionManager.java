@@ -476,7 +476,7 @@ public class NewbieProtectionManager {
                 }
 
                 // Boss bar / action bar updates are player UI: run on the player's thread
-                Scheduler.runEntity(player, () -> {
+                Scheduler.executeEntity(player, () -> {
                     if (!hasProtection(player)) {
                         return; // Protection expired, will be cleaned up
                     }

@@ -218,6 +218,24 @@ public final class Scheduler {
         return new Task(Bukkit.getScheduler().runTask(plugin(), runnable));
     }
 
+    /**
+     * Runs {@code runnable} immediately when the current thread already owns {@code entity}
+     * (the main thread on Paper, the entity's region thread on Folia), otherwise schedules it
+     * like {@link #runEntity(Entity, Runnable)}. For periodic per-player work, this avoids
+     * queuing one task per player per run.
+     */
+    public static void executeEntity(Entity entity, Runnable runnable) {
+        if (entity == null) {
+            return;
+        }
+        boolean owned = FOLIA ? Bukkit.isOwnedByCurrentRegion(entity) : Bukkit.isPrimaryThread();
+        if (owned && hasPlugin()) {
+            runnable.run();
+            return;
+        }
+        runEntity(entity, runnable);
+    }
+
     public static Task runEntityLater(Entity entity, Runnable runnable, long delayTicks) {
         if (entity == null) {
             return Task.EMPTY;

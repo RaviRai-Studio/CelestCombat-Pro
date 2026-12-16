@@ -246,7 +246,9 @@ public class CombatListeners implements Listener {
         lastDamageSource.keySet().removeIf(uuid -> !lastDamageTime.containsKey(uuid));
     }
 
-    @EventHandler(priority = EventPriority.HIGHEST)
+    // NOTE: Registered dynamically at LOWEST so the combat-logout kill happens before other
+    // plugins (e.g. Multiverse-Inventories) save the player's inventory on quit.
+    @EventHandler(priority = EventPriority.LOWEST)
     public void onPlayerQuit(PlayerQuitEvent event) {
         Player player = event.getPlayer();
         UUID playerUUID = player.getUniqueId();
@@ -500,6 +502,7 @@ public class CombatListeners implements Listener {
     }
 
     // NOTE: This method is registered dynamically with configurable priority
+    @SuppressWarnings("deprecation") // Player#isOnGround is client-reported; only used to skip knockback toggles
     public void onPlayerToggleFlight(PlayerToggleFlightEvent event) {
         Player player = event.getPlayer();
 

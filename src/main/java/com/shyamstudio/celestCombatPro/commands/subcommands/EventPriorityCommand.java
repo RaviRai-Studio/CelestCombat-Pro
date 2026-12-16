@@ -3,10 +3,12 @@ package com.shyamstudio.celestCombatPro.commands.subcommands;
 import com.shyamstudio.celestCombatPro.CelestCombatPro;
 import com.shyamstudio.celestCombatPro.commands.BaseCommand;
 import com.shyamstudio.celestCombatPro.configs.EventPriorityManager;
-import org.bukkit.ChatColor;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.event.EventPriority;
 
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -21,15 +23,15 @@ public class EventPriorityCommand extends BaseCommand {
     @Override
     public boolean execute(CommandSender sender, String[] args) {
         if (!sender.hasPermission("celestcombat.admin.eventpriority")) {
-            sender.sendMessage(ChatColor.RED + "You don't have permission to use this command.");
+            sender.sendMessage(Component.text("You don't have permission to use this command.", NamedTextColor.RED));
             return true;
         }
         
         EventPriorityManager priorityManager = plugin.getCombatManager().getEventPriorityManager();
         
-        sender.sendMessage(ChatColor.GOLD + "=== CelestCombat Event Priorities ===");
-        sender.sendMessage(ChatColor.YELLOW + "Current event handler priorities:");
-        sender.sendMessage("");
+        sender.sendMessage(Component.text("=== CelestCombat Event Priorities ===", NamedTextColor.GOLD));
+        sender.sendMessage(Component.text("Current event handler priorities:", NamedTextColor.YELLOW));
+        sender.sendMessage(Component.empty());
         
         // Show configured priorities
         Map<String, EventPriority> currentPriorities = priorityManager.getCurrentPriorities();
@@ -37,24 +39,20 @@ public class EventPriorityCommand extends BaseCommand {
             String eventType = entry.getKey();
             EventPriority priority = entry.getValue();
             
-            ChatColor color = getPriorityColor(priority);
-            sender.sendMessage(ChatColor.WHITE + "• " + formatEventType(eventType) + ": " + 
-                             color + priority.name());
+            sender.sendMessage(priorityLine(formatEventType(eventType), priority));
         }
         
-        sender.sendMessage("");
-        sender.sendMessage(ChatColor.GRAY + "Priority order: LOWEST → LOW → NORMAL → HIGH → HIGHEST");
-        sender.sendMessage(ChatColor.GRAY + "Use /celestcombat reload to apply config changes");
+        sender.sendMessage(Component.empty());
+        sender.sendMessage(Component.text("Priority order: LOWEST → LOW → NORMAL → HIGH → HIGHEST", NamedTextColor.GRAY));
+        sender.sendMessage(Component.text("Use /celestcombat reload to apply config changes", NamedTextColor.GRAY));
         
         // Show registered handlers if debug is enabled
         if (plugin.getConfig().getBoolean("debug", false)) {
-            sender.sendMessage("");
-            sender.sendMessage(ChatColor.AQUA + "=== Registered Dynamic Handlers ===");
+            sender.sendMessage(Component.empty());
+            sender.sendMessage(Component.text("=== Registered Dynamic Handlers ===", NamedTextColor.AQUA));
             Map<String, EventPriority> registeredHandlers = plugin.getDynamicEventHandler().getRegisteredHandlers();
             for (Map.Entry<String, EventPriority> entry : registeredHandlers.entrySet()) {
-                ChatColor color = getPriorityColor(entry.getValue());
-                sender.sendMessage(ChatColor.WHITE + "• " + entry.getKey() + ": " + 
-                                 color + entry.getValue().name());
+                sender.sendMessage(priorityLine(entry.getKey(), entry.getValue()));
             }
         }
         
@@ -68,28 +66,27 @@ public class EventPriorityCommand extends BaseCommand {
         
         for (int i = 0; i < words.length; i++) {
             if (i > 0) formatted.append(" ");
-            formatted.append(words[i].substring(0, 1).toUpperCase())
-                     .append(words[i].substring(1).toLowerCase());
+            formatted.append(words[i].substring(0, 1).toUpperCase(Locale.ROOT))
+                     .append(words[i].substring(1).toLowerCase(Locale.ROOT));
         }
         
         return formatted.toString();
     }
     
-    private ChatColor getPriorityColor(EventPriority priority) {
-        switch (priority) {
-            case LOWEST:
-                return ChatColor.DARK_RED;
-            case LOW:
-                return ChatColor.RED;
-            case NORMAL:
-                return ChatColor.YELLOW;
-            case HIGH:
-                return ChatColor.GREEN;
-            case HIGHEST:
-                return ChatColor.DARK_GREEN;
-            default:
-                return ChatColor.WHITE;
-        }
+    private Component priorityLine(String label, EventPriority priority) {
+        return Component.text("• " + label + ": ", NamedTextColor.WHITE)
+                .append(Component.text(priority.name(), getPriorityColor(priority)));
+    }
+
+    private NamedTextColor getPriorityColor(EventPriority priority) {
+        return switch (priority) {
+            case LOWEST -> NamedTextColor.DARK_RED;
+            case LOW -> NamedTextColor.RED;
+            case NORMAL -> NamedTextColor.YELLOW;
+            case HIGH -> NamedTextColor.GREEN;
+            case HIGHEST -> NamedTextColor.DARK_GREEN;
+            default -> NamedTextColor.WHITE;
+        };
     }
     
     public String getDescription() {

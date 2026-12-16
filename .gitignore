@@ -4,6 +4,7 @@ out/
 bin/
 .gradle/
 run/
+run-26/
 
 .idea/
 *.iml

@@ -83,8 +83,12 @@ public class DynamicEventHandler {
                 "onEntityDamage", EventPriority.HIGH, true);
         register("combat_join", combatListeners, PlayerJoinEvent.class,
                 "onPlayerJoin", EventPriority.NORMAL, false);
+        // LOWEST on purpose: the combat-logout kill must clear the inventory before any other
+        // plugin snapshots it on quit. Multiverse-Inventories saves the per-world-group profile
+        // at NORMAL; killing later left the full inventory in that profile, and it was restored
+        // on the next entry into the world while the death drops stayed on the ground (dupe).
         register("combat_quit", combatListeners, PlayerQuitEvent.class,
-                "onPlayerQuit", EventPriority.HIGHEST, false);
+                "onPlayerQuit", EventPriority.LOWEST, false);
         register("combat_kick", combatListeners, PlayerKickEvent.class,
                 "onPlayerKick", EventPriority.MONITOR, false);
         register("combat_death", combatListeners, PlayerDeathEvent.class,
